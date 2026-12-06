@@ -1,0 +1,17 @@
+# Container-netns equivalent of production's opencanary.service
+#   IPAddressDeny=localhost link-local
+# ("no access to local services (Loki, Grafana) or the cloud metadata
+# server"). Loki/Grafana additionally live on a separate Docker network
+# that this container is not attached to.
+table inet opencanary_ipdeny
+delete table inet opencanary_ipdeny
+table inet opencanary_ipdeny {
+  chain out { type filter hook output priority 0; policy accept;
+    ip daddr { 127.0.0.0/8, 169.254.0.0/16 } drop
+    ip6 daddr { ::1, fe80::/10 } drop
+  }
+  chain in { type filter hook input priority 0; policy accept;
+    ip saddr { 127.0.0.0/8, 169.254.0.0/16 } drop
+    ip6 saddr { ::1, fe80::/10 } drop
+  }
+}

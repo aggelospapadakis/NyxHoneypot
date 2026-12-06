@@ -1,0 +1,8 @@
+# Secrets — never commit your real values
+.env
+
+# Local state/logs if you ever bind-mount instead of using named volumes
+*.log
+*.jsonl
+__pycache__/
+*.pyc

@@ -1,0 +1,110 @@
+# Name shown at the start of every report comment. Comments are public.
+# Pick your own: send.py refuses --send while this is still "CHANGE-ME".
+sensor_name = "CHANGE-ME"
+
+# Correlation rules for OpenCanary events, grouped per source IP.
+# threshold  = matching events needed inside window_minutes
+# distinct   = optional: count distinct values of this field instead of events
+# categories = AbuseIPDB IDs: 5 FTP brute force, 9 open proxy, 14 port scan,
+#              15 hacking, 18 brute force, 21 web app attack, 22 SSH
+# Thresholds checked against one day of real data (2026-11-27): retune as more arrives.
+# fallback = true: the rule applies only if no other rule matched that IP.
+
+[[rule]]
+name = "SSH-BruteForce"
+description = "SSH password attempts"
+logtypes = [4002]
+threshold = 5
+window_minutes = 10
+categories = [18, 22]
+
+[[rule]]
+name = "Telnet-BruteForce"
+description = "Telnet password attempts"
+logtypes = [6001]
+threshold = 5
+window_minutes = 10
+categories = [18]
+
+[[rule]]
+name = "MSSQL-BruteForce"
+description = "MSSQL login attempts"
+logtypes = [9001, 9002]
+threshold = 5
+window_minutes = 10
+categories = [18]
+
+[[rule]]
+name = "MySQL-BruteForce"
+description = "MySQL login attempts"
+logtypes = [8001]
+threshold = 5
+window_minutes = 10
+categories = [18]
+
+[[rule]]
+name = "FTP-BruteForce"
+description = "FTP login attempts"
+logtypes = [2000]
+threshold = 5
+window_minutes = 10
+categories = [5, 18]
+
+[[rule]]
+name = "RDP-BruteForce"
+description = "RDP connection or login attempts"
+logtypes = [14001]
+threshold = 5
+window_minutes = 10
+categories = [18]
+
+[[rule]]
+name = "HTTP-Login-BruteForce"
+description = "web login form submissions"
+logtypes = [3001]
+threshold = 5
+window_minutes = 10
+categories = [18, 21]
+
+[[rule]]
+name = "HTTP-Path-Probing"
+description = "distinct web paths requested"
+logtypes = [3000]
+distinct = "PATH"
+threshold = 5
+window_minutes = 10
+categories = [21]
+
+[[rule]]
+name = "HTTPProxy-Abuse-Attempt"
+description = "attempts to use an HTTP proxy"
+logtypes = [7001]
+threshold = 3
+window_minutes = 30
+categories = [9, 15]
+
+[[rule]]
+name = "Redis-Unauthorized-Commands"
+description = "commands sent to an exposed Redis service"
+logtypes = [17001]
+threshold = 3
+window_minutes = 10
+categories = [15]
+
+[[rule]]
+name = "MultiService-Probing"
+description = "different TCP services touched"
+logtypes = [2000, 3000, 3001, 4002, 6001, 7001, 8001, 9001, 9002, 14001, 17001, 18001]
+distinct = "dst_port"
+threshold = 3
+window_minutes = 1440
+categories = [14]
+
+[[rule]]
+name = "Slow-BruteForce"
+description = "login attempts"
+logtypes = [2000, 3001, 4002, 6001, 8001, 9001, 9002, 14001]
+threshold = 10
+window_minutes = 1440
+categories = [18]
+fallback = true

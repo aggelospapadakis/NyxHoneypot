@@ -1,0 +1,42 @@
+# Research and commercial scanners never to report. One IP or CIDR per line.
+# Checked 2026-11-27 against public sources. Partial: ranges change, so review now and then.
+# Palo Alto Cortex Xpanse (vendor's published list)
+35.203.210.0/23
+144.86.173.0/24
+147.185.132.0/23
+162.216.149.0/24
+162.216.150.0/24
+172.105.147.0/24
+198.235.24.0/24
+205.210.31.0/24
+216.25.88.0/21
+# Censys
+66.132.148.0/24
+66.132.153.0/24
+66.132.159.0/24
+66.132.172.0/24
+66.132.186.0/24
+66.132.195.0/24
+162.142.125.0/24
+167.94.138.0/24
+167.248.133.0/24
+206.168.35.0/24
+# Shodan (only hosts confirmed; Shodan publishes no list)
+71.6.135.131
+71.6.147.254
+71.6.158.166
+143.198.150.150
+# Shadowserver
+64.62.197.0/24
+65.49.1.0/24
+# Rapid7
+71.6.233.0/24
+# Modat
+85.217.140.0/24
+# Internet Census (BitSight)
+185.226.197.0/24
+# VisionHeight
+3.129.187.38
+3.131.220.121
+# Criminal IP
+185.242.226.0/24

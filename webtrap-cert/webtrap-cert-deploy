@@ -1,0 +1,38 @@
+#!/bin/sh
+# certbot deploy hook. Production's /usr/local/sbin/webtrap-cert-deploy,
+# adapted to containers:
+#   "Give the sensor the new certificate; keep the old one if it will not start."
+# Production restarts webtrap.service itself and checks it came back. Here the
+# webtrap container does the restart (it watches for /etc/webtrap/.reload)
+# and reports back in /etc/webtrap/.reload-result, restoring the previous
+# certificate on its own if the new one is rejected.
+set -eu
+E=/etc/webtrap
+: "${RENEWED_LINEAGE:?certbot sets RENEWED_LINEAGE}"
+
+[ -f $E/cert.pem ] && cp -p $E/cert.pem $E/cert.prev
+[ -f $E/key.pem ] && cp -p $E/key.pem $E/key.prev
+# install -m 640 -g webtrap (gid 983, the webtrap group in the webtrap image)
+cp "$RENEWED_LINEAGE/fullchain.pem" $E/cert.pem.new
+cp "$RENEWED_LINEAGE/privkey.pem" $E/key.pem.new
+chown 0:983 $E/cert.pem.new $E/key.pem.new
+chmod 0640 $E/cert.pem.new $E/key.pem.new
+mv $E/cert.pem.new $E/cert.pem
+mv $E/key.pem.new $E/key.pem
+
+rm -f $E/.reload-result
+touch $E/.reload
+i=0
+while [ $i -lt 60 ]; do
+  if [ -f $E/.reload-result ]; then
+    if [ "$(cat $E/.reload-result)" = ok ]; then
+      echo "webtrap-cert-deploy: webtrap restarted with the new certificate"
+      exit 0
+    fi
+    echo "new certificate rejected, old one restored" >&2
+    exit 1
+  fi
+  sleep 1; i=$((i + 1))
+done
+echo "webtrap-cert-deploy: webtrap did not confirm the reload within 60 s (is the webtrap container running?)" >&2
+exit 1

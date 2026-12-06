@@ -1,0 +1,58 @@
+#!/bin/sh
+# Runs webtrap.py (as the webtrap user, no capabilities, UMask 0027 - same
+# command line as production's webtrap.service) and does the restart half of
+# production's webtrap-cert-deploy: when the letsencrypt profile installs a
+# new certificate it touches /etc/webtrap/.reload; webtrap is restarted, and
+# if it doesn't stay up with the new certificate the previous one is put
+# back and webtrap restarted again. The outcome goes to .reload-result for
+# the deploy hook. If webtrap.py exits on its own, so does this script, and
+# Docker's restart policy takes over (production: Restart=always).
+E=/etc/webtrap
+CERT=$E/cert.pem
+KEY=$E/key.pem
+PID=
+
+start() {
+  umask 0027
+  setpriv --reuid=992 --regid=983 --clear-groups \
+    --inh-caps=-all --bounding-set=-all --no-new-privs \
+    python3 -I -B /opt/webtrap/webtrap.py \
+    --cert "$CERT" --key "$KEY" \
+    --http 80 8000 8888 --https 443 8443 --ssh-tarpit 2200 \
+    --acme-dir /var/lib/webtrap-acme/.well-known/acme-challenge &
+  PID=$!
+}
+
+stop() {
+  kill -TERM "$PID" 2>/dev/null
+  wait "$PID" 2>/dev/null
+}
+
+trap 'stop; exit 0' TERM INT
+
+start
+while true; do
+  sleep 5 &
+  wait $!
+  if ! kill -0 "$PID" 2>/dev/null; then
+    wait "$PID"; rc=$?
+    echo "webtrap-supervisor: webtrap.py exited ($rc)" >&2
+    exit "$rc"
+  fi
+  if [ -f $E/.reload ]; then
+    rm -f $E/.reload
+    echo "webtrap-supervisor: new certificate, restarting webtrap"
+    stop; start; sleep 3
+    if kill -0 "$PID" 2>/dev/null; then
+      echo ok > $E/.reload-result
+    else
+      wait "$PID" 2>/dev/null
+      if [ -f $E/cert.prev ] && [ -f $E/key.prev ]; then
+        cp -p $E/cert.prev "$CERT"; cp -p $E/key.prev "$KEY"
+      fi
+      start
+      echo "webtrap-supervisor: new certificate rejected, old one restored" >&2
+      echo rejected > $E/.reload-result
+    fi
+  fi
+done

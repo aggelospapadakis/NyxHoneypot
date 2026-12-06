@@ -1,0 +1,893 @@
+{
+ "title": "Webtrap SIEM",
+ "uid": "webtrap-siem",
+ "schemaVersion": 39,
+ "time": {
+  "from": "now-24h",
+  "to": "now"
+ },
+ "refresh": "1m",
+ "templating": {
+  "list": [
+   {
+    "name": "ds",
+    "type": "datasource",
+    "query": "loki",
+    "label": "Loki"
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 10,
+   "title": "Attacker time soaked up",
+   "type": "stat",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 6,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "sum(sum_over_time({job=\"webtrap\"} |= `\"type\":\"tarpit\"` | json held_seconds, src_ip, service | __error__=\"\" | unwrap held_seconds [$__range]))",
+     "legendFormat": "",
+     "queryType": "instant"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s"
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 11,
+   "title": "Connections tarpitted",
+   "type": "stat",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 0,
+    "w": 6,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"type\":\"tarpit\"` [$__range]))",
+     "legendFormat": "",
+     "queryType": "instant"
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "title": "ALERT exploit attempts, last 15 min",
+   "type": "stat",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 6,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "sum(count_over_time({job=\"webtrap\"} |~ `\"(log4shell|sqli|command-injection|code-injection|template-injection|xxe|ssrf)\"` [15m])) or vector(0)",
+     "legendFormat": "",
+     "queryType": "instant"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 13,
+   "title": "ALERT requests to bait secrets, last 15 min",
+   "type": "stat",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 0,
+    "w": 6,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"secret-probe\"` [15m])) or vector(0)",
+     "legendFormat": "",
+     "queryType": "instant"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 14,
+   "title": "All sensors: events",
+   "type": "timeseries",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 5,
+    "w": 16,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "sum(count_over_time({job=\"webtrap\"}[$__auto]))",
+     "legendFormat": "web",
+     "queryType": "range"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "sum(count_over_time({job=\"opencanary\"}[$__auto]))",
+     "legendFormat": "opencanary",
+     "queryType": "range"
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "sum(count_over_time({job=\"fakeshell\"}[$__auto]))",
+     "legendFormat": "fakeshell",
+     "queryType": "range"
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "title": "Longest held sources",
+   "type": "table",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 5,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "topk(10, sum by (src_ip) (sum_over_time({job=\"webtrap\"} |= `\"type\":\"tarpit\"` | json held_seconds, src_ip, service | __error__=\"\" | unwrap held_seconds [$__range])))",
+     "legendFormat": "",
+     "queryType": "instant"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s"
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 1,
+   "title": "Detections by type",
+   "type": "timeseries",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 13,
+    "w": 24,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "log4shell",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"log4shell\"` [$__auto]))"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "sqli",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"sqli\"` [$__auto]))"
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "xss",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"xss\"` [$__auto]))"
+    },
+    {
+     "refId": "D",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "path-traversal",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"path-traversal\"` [$__auto]))"
+    },
+    {
+     "refId": "E",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "command-injection",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"command-injection\"` [$__auto]))"
+    },
+    {
+     "refId": "F",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "code-injection",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"code-injection\"` [$__auto]))"
+    },
+    {
+     "refId": "G",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "template-injection",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"template-injection\"` [$__auto]))"
+    },
+    {
+     "refId": "H",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "ssrf",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"ssrf\"` [$__auto]))"
+    },
+    {
+     "refId": "I",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "xxe",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"xxe\"` [$__auto]))"
+    },
+    {
+     "refId": "J",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "secret-probe",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"secret-probe\"` [$__auto]))"
+    },
+    {
+     "refId": "K",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "wordpress",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"wordpress\"` [$__auto]))"
+    },
+    {
+     "refId": "L",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "admin-panel",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"admin-panel\"` [$__auto]))"
+    },
+    {
+     "refId": "M",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "iot-exploit",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"iot-exploit\"` [$__auto]))"
+    },
+    {
+     "refId": "N",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "proxy-abuse",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"proxy-abuse\"` [$__auto]))"
+    },
+    {
+     "refId": "O",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "queryType": "range",
+     "legendFormat": "scanner-tool",
+     "expr": "sum(count_over_time({job=\"webtrap\"} |= `\"scanner-tool\"` [$__auto]))"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "title": "Top source IPs",
+   "type": "table",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 21,
+    "w": 8,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "topk(15, sum by (src_ip) (count_over_time({job=\"webtrap\"} | json src_ip | src_ip != \"\"  | __error__=\"\" | keep src_ip [$__range])))",
+     "queryType": "instant",
+     "legendFormat": ""
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "title": "Top paths",
+   "type": "table",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 21,
+    "w": 8,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "topk(15, sum by (path) (count_over_time({job=\"webtrap\"} | json path | path != \"\"  | __error__=\"\" | keep path [$__range])))",
+     "queryType": "instant",
+     "legendFormat": ""
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "title": "Top user agents",
+   "type": "table",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 21,
+    "w": 8,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "topk(15, sum by (user_agent) (count_over_time({job=\"webtrap\"} | json user_agent | user_agent != \"\"  | __error__=\"\" | keep user_agent [$__range])))",
+     "queryType": "instant",
+     "legendFormat": ""
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "title": "High severity: exploit attempts",
+   "type": "logs",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 30,
+    "w": 24,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "{job=\"webtrap\"} |~ `\"(log4shell|sqli|command-injection|code-injection|template-injection|xxe|ssrf)\"`",
+     "queryType": "range",
+     "legendFormat": ""
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "title": "POST bodies",
+   "type": "logs",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 40,
+    "w": 24,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "{job=\"webtrap\"} |= `\"method\":\"POST\"` | json src_ip, path, body_text | line_format \"{{.src_ip}} {{.path}} {{.body_text}}\"",
+     "queryType": "range",
+     "legendFormat": ""
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "title": "PORT SCANNERS: 5+ ports in 15 min",
+   "type": "table",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 50,
+    "w": 12,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "sort_desc(count by (src) (sum by (src, proto, port) (count_over_time({job=\"portscan\"} |= \"PORTHIT\" | regexp `SRC=(?P<src>[0-9.]+) .*PROTO=(?P<proto>[A-Z]+) .*DPT=(?P<port>[0-9]+)` [15m]))) >= 5)",
+     "queryType": "instant"
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "title": "Most probed ports",
+   "type": "table",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 50,
+    "w": 12,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "topk(25, sum by (proto, port) (count_over_time({job=\"portscan\"} |= \"PORTHIT\" | regexp `SRC=(?P<src>[0-9.]+) .*PROTO=(?P<proto>[A-Z]+) .*DPT=(?P<port>[0-9]+)` [$__range])))",
+     "queryType": "instant"
+    }
+   ]
+  },
+  {
+   "id": 22,
+   "title": "ALERT planted credentials used",
+   "type": "logs",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 60,
+    "w": 24,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "{job=\"webtrap\"} |= `\"bait-reuse\"`",
+     "queryType": "range"
+    }
+   ]
+  },
+  {
+   "id": 40,
+   "title": "Fakeshell sessions",
+   "type": "stat",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 70,
+    "w": 6,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "sum(count_over_time({job=\"fakeshell\"}[$__range]))",
+     "legendFormat": "",
+     "queryType": "instant"
+    }
+   ]
+  },
+  {
+   "id": 41,
+   "title": "ALERT lateral movement via bait host, last 15 min",
+   "type": "stat",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 70,
+    "w": 6,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "sum(count_over_time({job=\"fakeshell\"} | json high_signal_lateral_movement | high_signal_lateral_movement=\"true\" [15m])) or vector(0)",
+     "legendFormat": "",
+     "queryType": "instant"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 42,
+   "title": "Connection floods blocked (fakeshell), last 15 min",
+   "type": "stat",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 70,
+    "w": 6,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "sum(count_over_time({job=\"fakeshell-log\"} |= `connection-flood-blocked` [15m])) or vector(0)",
+     "legendFormat": "",
+     "queryType": "instant"
+    }
+   ]
+  },
+  {
+   "id": 43,
+   "title": "Unique usernames tried against fakeshell",
+   "type": "stat",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 70,
+    "w": 6,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "count(count by (username) (count_over_time({job=\"fakeshell\"} | json username | username != \"\" [$__range])))",
+     "legendFormat": "",
+     "queryType": "instant"
+    }
+   ]
+  },
+  {
+   "id": 44,
+   "title": "Top usernames used in fakeshell logins",
+   "type": "table",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 75,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "topk(15, sum by (username) (count_over_time({job=\"fakeshell\"} | json username | username != \"\" [$__range])))",
+     "legendFormat": "",
+     "queryType": "instant"
+    }
+   ]
+  },
+  {
+   "id": 45,
+   "title": "Sources that attempted lateral movement",
+   "type": "table",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 75,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "topk(15, sum by (source_ip) (count_over_time({job=\"fakeshell\"} | json high_signal_lateral_movement, source_ip | high_signal_lateral_movement=\"true\" [$__range])))",
+     "legendFormat": "",
+     "queryType": "instant"
+    }
+   ]
+  },
+  {
+   "id": 46,
+   "title": "ALERT fakeshell lateral-movement sessions (full command log)",
+   "type": "logs",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 84,
+    "w": 24,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "{job=\"fakeshell\"} | json high_signal_lateral_movement | high_signal_lateral_movement=\"true\"",
+     "legendFormat": "",
+     "queryType": "range"
+    }
+   ]
+  },
+  {
+   "id": 47,
+   "title": "All fakeshell sessions (full command log)",
+   "type": "logs",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 94,
+    "w": 24,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "{job=\"fakeshell\"}",
+     "legendFormat": "",
+     "queryType": "range"
+    }
+   ]
+  },
+  {
+   "id": 48,
+   "title": "Connection floods blocked",
+   "type": "logs",
+   "datasource": {
+    "type": "loki",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 104,
+    "w": 24,
+    "h": 6
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${ds}"
+     },
+     "expr": "{job=\"fakeshell-log\"} |= `connection-flood-blocked`",
+     "legendFormat": "",
+     "queryType": "range"
+    }
+   ]
+  }
+ ]
+}

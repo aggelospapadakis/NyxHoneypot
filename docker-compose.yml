@@ -1,0 +1,380 @@
+
+# Honeypot SIEM — one-command deployment
+#
+# Quick start:
+#   cp .env.example .env     # fill in your own Telegram bot token / chat ID (optional)
+#   docker compose up -d     # core honeypot: OpenCanary + fakeshell + webtrap + correlator
+#                            # + oc-wordlist-tail + scanwatch + logrotate
+#
+# Optional add-ons (each is its own profile, nothing extra runs unless you ask for it):
+#   docker compose --profile alerting up -d        # + Telegram alerting (needs TELEGRAM_* in .env)
+#   docker compose --profile reporting up -d       # + AbuseIPDB reporting (dry-run unless --send / REPORT_SEND=true)
+#   docker compose --profile observability up -d   # + Grafana/Loki/Alloy dashboard stack
+#   docker compose --profile letsencrypt up -d     # + Let's Encrypt certificate for webtrap (needs LETSENCRYPT_* in .env)
+#
+# Every optional feature, its .env settings and how to switch it on:
+# CONFIGURATION.md. Set COMPOSE_PROFILES in .env to keep profiles on
+# without typing --profile every time.
+#
+# This stack reproduces the live production honeypot (a native systemd
+# install on Debian 13). PARITY.md maps every production unit, timer and
+# config file to its counterpart here and lists the few deliberate
+# differences.
+#
+# No image in this stack bakes in a real secret. Every token/key comes from your own
+# .env file (see .env.example), which is never committed and never baked into an image.
+#
+# Shared log locations (named volumes, at production's absolute paths):
+#   oc-logs        -> /var/tmp            (opencanary.log)
+#   honeypot-logs  -> /var/log/honeypot   (fakeshell sessions/connections, campaign clusters)
+#   webtrap-logs   -> /var/log/webtrap    (webtrap events.jsonl)
+#
+# Every service built here starts as root only to fix volume ownership (and,
+# for opencanary/webtrap, to load its nftables rules into its own network
+# namespace), then drops to production's dedicated uid with no capabilities
+# via setpriv. Resource limits are production's MemoryMax/CPUQuota/TasksMax.
+
+name: honeypot-siem
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Production units: NoNewPrivileges=yes, ProtectSystem=strict, PrivateTmp=yes,
+# CapabilityBoundingSet limited. Container equivalent:
+x-hardened: &hardened
+  restart: unless-stopped
+  logging: *default-logging
+  read_only: true
+  tmpfs: ["/tmp"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+# Capabilities the root entrypoints need for their setup step only; setpriv
+# removes all of them (bounding set included) before the service runs.
+x-drop-privs-caps: &drop-privs-caps [CHOWN, FOWNER, SETUID, SETGID, SETPCAP]
+
+services:
+
+  opencanary:
+    <<: *hardened
+    build: ./opencanary
+    container_name: honeypot-opencanary
+    # + NET_ADMIN: load the IP-deny rules (production IPAddressDeny=localhost link-local)
+    cap_add: [CHOWN, FOWNER, SETUID, SETGID, SETPCAP, NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0   # production: AmbientCapabilities=CAP_NET_BIND_SERVICE
+    mem_limit: 500m      # MemoryMax=500M
+    pids_limit: 128      # TasksMax=128
+    ports:
+      - "21:21"         # FTP decoy
+      - "69:69/udp"     # TFTP decoy
+      - "123:123/udp"   # NTP decoy
+      - "1433:1433"     # MSSQL decoy
+      - "3306:3306"     # MySQL decoy
+      - "3389:3389"     # RDP decoy
+      - "5000:5000"     # VNC decoy
+      - "5060:5060/udp" # SIP decoy
+      - "6379:6379"     # Redis decoy
+      - "8001:8001"     # tcpbanner decoy
+      - "8080:8080"     # HTTP proxy (squid) decoy
+      - "9418:9418"     # git decoy
+      # Not published, exactly as in production: OpenCanary still listens on
+      # 2223 (SSH canary) and 2323 (telnet canary) per opencanary.conf, but
+      # production's scanwatch firewall drops both from the outside. SNMP
+      # (161/udp) is enabled in the conf but not running in production (the
+      # scapy extra isn't installed), so nothing listens there.
+    volumes:
+      - ./opencanary/opencanary.conf:/etc/opencanaryd/opencanary.conf:ro
+      - oc-logs:/var/tmp
+    networks: [honeypot]
+
+  oc-wordlist-tail:
+    <<: *hardened
+    build: ./oc-wordlist-tail
+    container_name: honeypot-oc-wordlist-tail
+    cap_add: *drop-privs-caps
+    depends_on: [opencanary]
+    network_mode: "none"   # production: IPAddressDeny=any, RestrictAddressFamilies=AF_UNIX
+    volumes:
+      - oc-logs:/var/tmp:ro
+      - oc-wordlist:/var/lib/opencanary
+
+  fakeshell-ssh:
+    <<: *hardened
+    build: ./fakeshell
+    container_name: honeypot-fakeshell-ssh
+    command: ["ssh_server"]
+    cap_add: *drop-privs-caps
+    environment:
+      - LLM_TRIPWIRE_ENABLED=${LLM_TRIPWIRE_ENABLED:-true}
+      - BEACON_HOST=${BEACON_HOST:-}
+    mem_limit: 128m      # MemoryMax=128M
+    cpus: 0.4            # CPUQuota=40%
+    pids_limit: 16       # TasksMax=16
+    ulimits:
+      nofile: 512        # LimitNOFILE=512
+    # Production's fakeshell.service stdout goes to the journal, and Alloy
+    # ships its "HIGH SIGNAL" / "connection-flood-blocked" lines to Loki
+    # (job="fakeshell-log"). Same path here via the journald log driver.
+    logging:
+      driver: journald
+      options:
+        tag: fakeshell
+    ports:
+      - "2222:2222"   # the REAL interactive decoy shell
+    volumes:
+      - honeypot-logs:/var/log/honeypot
+      - fakeshell-hostkey:/etc/honeypot
+    networks: [honeypot]
+
+  fakeshell-telnet:
+    <<: *hardened
+    build: ./fakeshell
+    container_name: honeypot-fakeshell-telnet
+    command: ["telnet_server"]
+    cap_add: *drop-privs-caps
+    environment:
+      - LLM_TRIPWIRE_ENABLED=${LLM_TRIPWIRE_ENABLED:-true}
+      - BEACON_HOST=${BEACON_HOST:-}
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0   # production: AmbientCapabilities=CAP_NET_BIND_SERVICE
+    mem_limit: 128m
+    cpus: 0.4
+    pids_limit: 16
+    ulimits:
+      nofile: 512
+    tmpfs: ["/tmp", "/etc/honeypot"]
+    ports:
+      - "23:23"       # the REAL interactive decoy telnet shell
+    volumes:
+      - honeypot-logs:/var/log/honeypot
+    networks: [honeypot]
+
+  webtrap:
+    <<: *hardened
+    build: ./webtrap
+    container_name: honeypot-webtrap
+    # + NET_ADMIN: load production's firewall.nft into this container's netns
+    #   (dropped again before webtrap starts)
+    # + KILL: the supervisor (root) stops/restarts webtrap.py (uid 992) for
+    #   new certificates and on `docker stop`
+    cap_add: [CHOWN, FOWNER, SETUID, SETGID, SETPCAP, NET_ADMIN, KILL]
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0   # production: AmbientCapabilities=CAP_NET_BIND_SERVICE
+    environment:
+      - WEBTRAP_DOMAIN=${WEBTRAP_DOMAIN:-}
+    mem_limit: 256m      # MemoryMax=256M
+    cpus: 0.6            # CPUQuota=60%
+    pids_limit: 32       # TasksMax=32
+    ulimits:
+      nofile: 1024       # LimitNOFILE=1024
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8000:8000"
+      - "8443:8443"
+      - "8888:8888"
+      - "2200:2200"   # SSH-looking tarpit — NOT a real shell (that's fakeshell-ssh on 2222)
+    volumes:
+      - webtrap-logs:/var/log/webtrap
+      - webtrap-tls:/etc/webtrap
+      - webtrap-acme:/var/lib/webtrap-acme
+    networks: [honeypot]
+
+  # Optional (profile: letsencrypt) - production's webtrap-cert.service/.timer.
+  # Gets a Let's Encrypt certificate for LETSENCRYPT_DOMAIN or LETSENCRYPT_IP
+  # through webtrap's own port 80, renews it at 03:17/15:17 UTC, and hands it
+  # to webtrap, which restarts and falls back to the old certificate if the
+  # new one is rejected. See CONFIGURATION.md.
+  webtrap-cert:
+    <<: *hardened
+    build: ./webtrap-cert
+    container_name: honeypot-webtrap-cert
+    profiles: ["letsencrypt"]
+    cap_add: [CHOWN]
+    tmpfs: ["/tmp", "/var/log/letsencrypt", "/var/lib/letsencrypt"]
+    environment:
+      - LETSENCRYPT_DOMAIN=${LETSENCRYPT_DOMAIN:-}
+      - LETSENCRYPT_IP=${LETSENCRYPT_IP:-}
+      - LETSENCRYPT_EMAIL=${LETSENCRYPT_EMAIL:-}
+      - LETSENCRYPT_STAGING=${LETSENCRYPT_STAGING:-false}
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - webtrap-tls:/etc/webtrap
+      - webtrap-acme:/var/lib/webtrap-acme
+    networks: [honeypot]   # needs egress to Let's Encrypt
+    depends_on: [webtrap]
+
+  correlator:
+    <<: *hardened
+    build: ./correlator
+    container_name: honeypot-correlator
+    # Production runs it as root; DAC_OVERRIDE is the part of root it uses
+    # (reading webtrap's 0640 log, writing into fakeshell's log directory).
+    cap_add: [DAC_OVERRIDE]
+    network_mode: "none"   # passive post-processing only, never makes a connection
+    volumes:
+      - oc-logs:/var/tmp:ro
+      - honeypot-logs:/var/log/honeypot
+      - webtrap-logs:/var/log/webtrap:ro
+    depends_on: [opencanary, fakeshell-ssh, fakeshell-telnet, webtrap]
+
+  # Production scanwatch.service: host-level port-scan sensor + firewall.
+  # Logs one "PORTHIT" kernel line per new (source IP, proto, port) - shipped
+  # to Loki as job="portscan" - and silently drops every port that isn't a
+  # decoy (so e.g. 2223/2323 look "filtered", as in production). Writes to
+  # the HOST firewall; the rules are removed when this container stops.
+  scanwatch:
+    build: ./scanwatch
+    container_name: honeypot-scanwatch
+    restart: unless-stopped
+    logging: *default-logging
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    network_mode: host
+    environment:
+      - SCANWATCH_ADMIN_SSH_CIDR=${SCANWATCH_ADMIN_SSH_CIDR:-}
+
+  # Production opencanary-logrotate.timer + Debian logrotate.timer for
+  # /etc/logrotate.d/fakeshell (daily, production's configs verbatim).
+  logrotate:
+    <<: *hardened
+    build: ./logrotate
+    container_name: honeypot-logrotate
+    cap_add: [CHOWN, FOWNER, SETUID, SETGID, SETPCAP, DAC_OVERRIDE]
+    network_mode: "none"   # production: PrivateNetwork=yes
+    volumes:
+      - oc-logs:/var/tmp
+      - honeypot-logs:/var/log/honeypot
+      - logrotate-state:/var/lib/logrotate
+
+  alertd:
+    <<: *hardened
+    build: ./alertd
+    container_name: honeypot-alertd
+    profiles: ["alerting"]
+    cap_add: *drop-privs-caps
+    tmpfs: ["/tmp", "/etc/opencanary-alertd"]
+    environment:
+      # Validated by the entrypoint, not here: a required() here would make
+      # Compose refuse to parse the WHOLE file (even for `docker compose up`
+      # with no profile at all) unless these were already set.
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+    volumes:
+      - oc-logs:/var/tmp:ro
+      - honeypot-logs:/var/log/honeypot:ro
+      - alertd-state:/var/lib/opencanary-alertd
+      - alertd-logs:/var/log/opencanary-alertd
+    networks: [honeypot]   # needs egress to api.telegram.org
+    depends_on: [correlator]
+
+  canary-reporter:
+    <<: *hardened
+    build: ./canary-reporter
+    container_name: honeypot-canary-reporter
+    profiles: ["reporting"]
+    cap_add: *drop-privs-caps
+    mem_limit: 300m      # MemoryMax=300M
+    environment:
+      # Validated by the entrypoint, not here (see alertd above).
+      - ABUSEIPDB_API_KEY=${ABUSEIPDB_API_KEY:-}
+      - REPORTER_ARGS=${REPORTER_ARGS:-}
+      - REPORT_SEND=${REPORT_SEND:-false}
+    volumes:
+      - oc-logs:/var/tmp:ro
+      - canary-reporter-data:/var/lib/canary-reporter
+    networks: [honeypot]   # needs egress to api.abuseipdb.com
+    depends_on: [opencanary]
+
+  loki:
+    image: grafana/loki:3.7.10   # production: loki 3.7.10 (deb)
+    container_name: honeypot-loki
+    restart: unless-stopped
+    logging: *default-logging
+    profiles: ["observability"]
+    command: ["-config.file=/etc/loki/config.yml"]
+    volumes:
+      - ./observability/loki-config.yml:/etc/loki/config.yml:ro
+      - loki-v3:/loki
+    networks: [observability]
+
+  alloy:
+    image: grafana/alloy:v1.22.0   # production: alloy 1.22.0 (deb)
+    container_name: honeypot-alloy
+    restart: unless-stopped
+    logging: *default-logging
+    profiles: ["observability"]
+    # Production listens on 127.0.0.1:12345 and keeps read positions in a
+    # persistent storage path, so a restart doesn't re-ship old lines.
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy-positions", "--server.http.listen-addr=127.0.0.1:12345"]
+    # Production's alloy user is in the adm, systemd-journal and webtrap
+    # groups; DAC_READ_SEARCH is the same "may read these logs" grant.
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./observability/config.alloy:/etc/alloy/config.alloy:ro
+      # Not /var/lib/alloy/data: that path exists in the image owned by a
+      # non-root user, and this (capability-less) root process could not write it.
+      - alloy-data:/var/lib/alloy-positions
+      - oc-logs:/var/tmp:ro
+      - honeypot-logs:/var/log/honeypot:ro
+      - webtrap-logs:/var/log/webtrap:ro
+      # Host journal: scanwatch's PORTHIT kernel lines (job="portscan") and
+      # fakeshell-ssh's stdout (job="fakeshell-log").
+      - /var/log/journal:/var/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+    networks: [observability]
+    depends_on: [loki]
+
+  grafana:
+    image: grafana/grafana:13.3.2   # production: grafana 13.3.2 (deb)
+    container_name: honeypot-grafana
+    restart: unless-stopped
+    logging: *default-logging
+    profiles: ["observability"]
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-change-me}
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+    ports:
+      - "127.0.0.1:3000:3000"   # production: localhost only, reached over an SSH tunnel
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./observability/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/dashboards:/var/lib/grafana/dashboards:ro
+    networks: [observability]
+    depends_on: [loki]
+
+networks:
+  # Decoys and the two optional outbound senders.
+  honeypot:
+    driver: bridge
+  # Loki/Alloy/Grafana. No sensor is attached, so nothing an attacker reaches
+  # can talk to them (production: Loki/Grafana bound to 127.0.0.1, and
+  # IPAddressDeny=localhost on OpenCanary).
+  observability:
+    driver: bridge
+
+volumes:
+  oc-logs:
+  oc-wordlist:
+  honeypot-logs:
+  webtrap-logs:
+  webtrap-tls:
+  webtrap-acme:
+  letsencrypt:
+  fakeshell-hostkey:
+  alertd-state:
+  alertd-logs:
+  canary-reporter-data:
+  logrotate-state:
+  loki-v3:          # new name: Loki 3 uses a different index/schema than the 2.9 data in old "loki-data"
+  alloy-data:
+  grafana-data:

@@ -1,0 +1,93 @@
+loki.source.file "opencanary" {
+  targets = [
+    {
+      __path__ = "/var/tmp/opencanary.log",
+      job      = "opencanary",
+    },
+  ]
+  forward_to = [loki.write.local.receiver]
+}
+
+// Docker: production pushes to http://127.0.0.1:3100 (same host); here Loki
+// is the "loki" service on the private observability network.
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+local.file_match "webtrap" {
+  path_targets = [{"__path__" = "/var/log/webtrap/events.jsonl", "job" = "webtrap"}]
+}
+
+loki.source.file "webtrap" {
+  targets    = local.file_match.webtrap.targets
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.source.journal "portscan" {
+  matches    = "_TRANSPORT=kernel"
+  labels     = {job = "portscan"}
+  forward_to = [loki.process.portscan.receiver]
+}
+
+loki.process "portscan" {
+  stage.match {
+    selector = "{job=\"portscan\"} !~ \"PORTHIT\""
+    action   = "drop"
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+// fakeshell: one JSON record per completed interactive session (full command
+// sequence, including the high_signal_lateral_movement flag set when a
+// session touches the planted bait host/IP).
+local.file_match "fakeshell" {
+  path_targets = [{"__path__" = "/var/log/honeypot/fakeshell-sessions.jsonl", "job" = "fakeshell"}]
+}
+
+loki.source.file "fakeshell" {
+  targets    = local.file_match.fakeshell.targets
+  forward_to = [loki.write.local.receiver]
+}
+
+local.file_match "fakeshell_connections" {
+  path_targets = [{"__path__" = "/var/log/honeypot/fakeshell-connections.jsonl", "job" = "fakeshell-connections"}]
+}
+
+loki.source.file "fakeshell_connections" {
+  targets    = local.file_match.fakeshell_connections.targets
+  forward_to = [loki.write.local.receiver]
+}
+
+local.file_match "campaign_clusters" {
+  path_targets = [{"__path__" = "/var/log/honeypot/campaign-clusters.jsonl", "job" = "campaign-clusters"}]
+}
+
+loki.source.file "campaign_clusters" {
+  targets    = local.file_match.campaign_clusters.targets
+  forward_to = [loki.write.local.receiver]
+}
+
+// fakeshell's own service log: the "[HIGH SIGNAL] ... lateral movement"
+// line printed at session close, and connection-flood-blocked lines from
+// the admission-control rate limiter. Everything else the service prints
+// (startup banner, per-session tracebacks) is dropped - it's operational
+// noise, not something caught.
+//
+// Docker: production matches _SYSTEMD_UNIT=fakeshell.service. Here the
+// fakeshell-ssh container logs to the host journal through Docker's journald
+// logging driver, so its stdout carries CONTAINER_NAME instead.
+loki.source.journal "fakeshell_log" {
+  matches    = "CONTAINER_NAME=honeypot-fakeshell-ssh"
+  labels     = {job = "fakeshell-log"}
+  forward_to = [loki.process.fakeshell_log.receiver]
+}
+
+loki.process "fakeshell_log" {
+  stage.match {
+    selector = "{job=\"fakeshell-log\"} !~ \"HIGH SIGNAL|connection-flood-blocked\""
+    action   = "drop"
+  }
+  forward_to = [loki.write.local.receiver]
+}

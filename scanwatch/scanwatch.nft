@@ -1,0 +1,33 @@
+# Production's /etc/scanwatch.nft (scanwatch.service, "Port-scan sensor
+# rules"), adapted to a Docker host. Same set, same PORTHIT log line (which
+# Alloy ships to Loki as job="portscan" from the kernel journal), same port
+# allow-lists, same silent drop for every other port.
+#
+# The one structural change: production hooks `input`. On a Docker host,
+# traffic to published container ports is DNAT'ed in prerouting (priority
+# -100) and then FORWARDed, so it never reaches `input`. This chain hooks
+# prerouting at priority -150 - before Docker's DNAT - and only looks at
+# packets addressed to the host itself, which is exactly the traffic
+# production's input hook sees.
+#
+# Production additionally drops port 22 from anything outside Google's IAP
+# range. That is host admin policy, not part of the honeypot: set
+# SCANWATCH_ADMIN_SSH_CIDR in .env to get the same rule (the entrypoint
+# inserts it). Left unset, port 22 is simply allowed.
+table ip scanwatch
+delete table ip scanwatch
+table ip scanwatch {
+  set seen { type ipv4_addr . inet_proto . inet_service; size 65535; flags dynamic, timeout; timeout 1h; }
+  chain in { type filter hook prerouting priority -150; policy accept;
+    iifname "lo" accept
+    iifname "docker*" accept
+    iifname "br-*" accept
+    iifname "veth*" accept
+    fib daddr type != local accept
+    ct state established,related accept
+    # @ADMIN_SSH_RULE@
+    ct state new meta l4proto { tcp, udp } ip saddr . meta l4proto . th dport != @seen add @seen { ip saddr . meta l4proto . th dport } limit rate 10/second burst 100 packets log prefix "PORTHIT "
+    ct state new tcp dport != { 21, 22, 23, 80, 443, 1433, 2200, 2222, 3306, 3389, 5000, 6379, 8000, 8001, 8080, 8443, 8888, 9418 } counter drop
+    ct state new udp dport != { 68, 69, 123, 161, 5060 } counter drop
+  }
+}
